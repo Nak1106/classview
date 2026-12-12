@@ -1,0 +1,23 @@
+# Python / server
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / console
+node_modules/
+dist/
+.vite/
+
+# Android / Gradle
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+captures/
+
+# OS
+.DS_Store
+Thumbs.db
