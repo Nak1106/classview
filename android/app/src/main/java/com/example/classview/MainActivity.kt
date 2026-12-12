@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,20 +21,25 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.classview.ui.theme.ClassViewTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val vm: StudentViewModel by viewModels()
+    private lateinit var deviceControls: DeviceControls
     private var localNetworkAllowed by mutableStateOf(false)
+    private var deviceOwnerActive by mutableStateOf(false)
 
     private val requestPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -41,51 +47,63 @@ class MainActivity : ComponentActivity() {
         updateLocalNetworkAndConnect()
     }
 
-    private val requestScreenCapture = registerForActivityResult(
+    private val consent = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
         if (result.resultCode == RESULT_OK && data != null) {
-            val intent = Intent(this, ScreenShareService::class.java).apply {
-                putExtra(ScreenShareService.EXTRA_CODE, result.resultCode)
-                putExtra(ScreenShareService.EXTRA_DATA, data)
-            }
-            ContextCompat.startForegroundService(this, intent)
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, ScreenShareService::class.java)
+                    .putExtra(ScreenShareService.EXTRA_CODE, result.resultCode)
+                    .putExtra(ScreenShareService.EXTRA_DATA, data),
+            )
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deviceControls = DeviceControls(applicationContext)
+        deviceOwnerActive = deviceControls.isDeviceOwner()
         ensurePermissionsAndConnect()
         enableEdgeToEdge()
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ClassConnection.commands.collect { cmd ->
+                    deviceControls.apply(this@MainActivity, cmd)
+                    vm.onCommand(cmd)
+                    ClassConnection.send(statusMessage(vm.state.value))
+                }
+            }
+        }
+
         setContent {
             ClassViewTheme {
-                val connected by ClassConnection.connected.collectAsStateWithLifecycle()
+                val state by vm.state.collectAsStateWithLifecycle()
+                val online by ClassConnection.connected.collectAsStateWithLifecycle()
                 val sharing by ScreenShareService.isSharing.collectAsStateWithLifecycle()
-                var studentState by remember { mutableStateOf(StudentState()) }
-
-                LaunchedEffect(Unit) {
-                    ClassConnection.commands.collect { cmd ->
-                        studentState = studentState.after(cmd)
-                        ClassConnection.send(statusMessage(studentState))
-                    }
-                }
 
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    StudentStatusScreen(
-                        studentId = STUDENT_ID,
-                        connected = connected,
+                    StudentContent(
+                        state = state,
+                        online = online,
                         sharing = sharing,
+                        deviceOwner = deviceOwnerActive,
                         localNetworkAllowed = localNetworkAllowed,
-                        state = studentState,
-                        onGrantLocalNetwork = { ensurePermissionsAndConnect() },
-                        onStartShare = { launchScreenCapturePrompt() },
+                        onShare = ::requestShare,
                         onStopShare = { stopService(Intent(this, ScreenShareService::class.java)) },
+                        onGrantLocalNetwork = ::ensurePermissionsAndConnect,
                         modifier = Modifier.padding(innerPadding),
                     )
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        deviceOwnerActive = deviceControls.isDeviceOwner()
     }
 
     private fun ensurePermissionsAndConnect() {
@@ -109,16 +127,16 @@ class MainActivity : ComponentActivity() {
         val granted = Build.VERSION.SDK_INT < 37 || isGranted(Manifest.permission.ACCESS_LOCAL_NETWORK)
         localNetworkAllowed = granted
         if (granted) {
-            ClassConnection.start(STUDENT_ID)
+            ClassConnection.start(studentId = STUDENT_ID)
         }
     }
 
     private fun isGranted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun launchScreenCapturePrompt() {
+    private fun requestShare() {
         val mpm = getSystemService(MediaProjectionManager::class.java)
-        requestScreenCapture.launch(mpm.createScreenCaptureIntent())
+        consent.launch(mpm.createScreenCaptureIntent())
     }
 
     companion object {
@@ -127,70 +145,48 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun StudentStatusScreen(
-    studentId: String,
-    connected: Boolean,
-    sharing: Boolean,
-    localNetworkAllowed: Boolean,
+fun StudentContent(
     state: StudentState,
-    onGrantLocalNetwork: () -> Unit = {},
-    onStartShare: () -> Unit = {},
+    online: Boolean,
+    sharing: Boolean = false,
+    deviceOwner: Boolean = false,
+    localNetworkAllowed: Boolean = true,
+    onShare: () -> Unit,
     onStopShare: () -> Unit = {},
+    onGrantLocalNetwork: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = "ClassView Student ($studentId)",
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Text(
-            text = if (connected) "Relay: Connected" else "Relay: Reconnecting...",
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Text(
-            text = if (sharing) "Screen Share: Streaming" else "Screen Share: Off",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Text("ClassView: student s1", style = MaterialTheme.typography.headlineSmall)
+        Text(if (online) "Connected to class" else "Reconnecting...")
+        Text(if (deviceOwner) "Device Owner: Active" else "Device Owner: Off (pinning prompt)")
+        if (state.locked) Text("Locked by your teacher for the exam")
+        if (state.focus) Text("Focus mode is on")
         if (!localNetworkAllowed) {
-            Text(
-                text = "Local network permission required for 10.0.2.2",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Button(onClick = onGrantLocalNetwork) {
-                Text("Allow Local Network")
-            }
+            Text("Local network permission required for 10.0.2.2")
+            Button(onClick = onGrantLocalNetwork) { Text("Allow Local Network") }
         }
         if (sharing) {
-            OutlinedButton(onClick = onStopShare) {
-                Text("Stop Sharing")
-            }
+            OutlinedButton(onClick = onStopShare) { Text("Stop sharing") }
         } else {
-            Button(onClick = onStartShare) {
-                Text("Share Screen")
-            }
+            Button(onClick = onShare) { Text("Share my screen") }
         }
-        Text(
-            text = "Exam Lock: ${if (state.locked) "ON" else "OFF"} | Focus: ${if (state.focus) "ON" else "OFF"}",
-            style = MaterialTheme.typography.bodyMedium,
-        )
     }
 }
 
 @Preview(showBackground = true)
 @Composable
-fun StudentStatusPreview() {
+fun StudentContentPreview() {
     ClassViewTheme {
-        StudentStatusScreen(
-            studentId = "s1",
-            connected = true,
-            sharing = true,
-            localNetworkAllowed = true,
+        StudentContent(
             state = StudentState(locked = false, focus = true),
+            online = true,
+            onShare = {},
         )
     }
 }
