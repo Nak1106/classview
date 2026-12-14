@@ -11,6 +11,7 @@ classview/
 ├── console/               # Framework-free TypeScript + Vite teacher console (:5173)
 ├── e2e/                   # Python end-to-end lock/unlock roundtrip test
 └── docs/
+    ├── PROJECT_GUIDE.md   # Complete engineering, troubleshooting & testing guide
     ├── DESIGN.md          # Architecture, protocol, and Android trade-offs
     └── TEST_RESULTS.md    # Recorded 4-layer test matrix and API 37 findings
 ```
@@ -58,4 +59,4 @@ adb shell dpm set-device-owner com.example.classview/.AdminReceiver
 | Android Instrumentation | `cd android; .\gradlew.bat connectedDebugAndroidTest` | `StudentContentTest` Compose UI tests on emulator |
 | End-to-End | `.\server\.venv\Scripts\python.exe e2e\test_lock_roundtrip.py` | Full teacher → relay → emulator → relay → teacher loop (`< 5s`) |
 
-See [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) for the latest verified run and [docs/DESIGN.md](docs/DESIGN.md) for architecture details.
+See [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) for the complete consolidated guide (architecture, problems faced, and testing), [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) for the latest verified run, and [docs/DESIGN.md](docs/DESIGN.md) for the short design doc.
